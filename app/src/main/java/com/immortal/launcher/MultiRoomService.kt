@@ -39,6 +39,7 @@ class MultiRoomService : Service() {
   private var client: SnapcastControlClient? = null
   private val art = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
+  private val callbacks = ControllerCallbacks { main.post(it) }
   private var session: MediaSession? = null
 
   // The last track we saw playing, kept so we can hold the card as "paused" after the
@@ -60,6 +61,7 @@ class MultiRoomService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    callbacks.start()
     createChannel()
     session = MediaSession(this, "ImmortalMultiRoom").apply { setCallback(transportCallback) }
     startForeground(NOTIF_ID, notification(null, null, "Multi-room audio"))
@@ -85,7 +87,7 @@ class MultiRoomService : Service() {
                 PORT,
                 { localIp() },
                 { connected ->
-                  main.post {
+                  callbacks.post {
                     MultiRoomStatus.text =
                         if (connected) "Connected to $host" else "Connecting to $host…"
                   }
@@ -109,9 +111,9 @@ class MultiRoomService : Service() {
       }
           .getOrNull()
 
-  private fun onSnapState(s: NowPlayingState) = main.post { snapState = s; applyEffective() }
+  private fun onSnapState(s: NowPlayingState) = callbacks.post { snapState = s; applyEffective() }
 
-  private fun onMaState(s: NowPlayingState) = main.post { maState = s; applyEffective() }
+  private fun onMaState(s: NowPlayingState) = callbacks.post { maState = s; applyEffective() }
 
   /**
    * Merge the two sources and push the result to the session, skipping no-op repeats (the MA
@@ -158,11 +160,11 @@ class MultiRoomService : Service() {
     maPoller = null
   }
 
-  /** Fetch art off the control thread, then mirror the track into the session on main. */
+  /** Fetch art off the main thread, then mirror the track into the session on main. */
   private fun onState(s: NowPlayingState) {
     art.execute {
       val cover = if (s.artUrl.isNotBlank()) MultiRoomArt.fetch(s.artUrl) else null
-      main.post { updateSession(s, cover) }
+      callbacks.post { updateSession(s, cover) }
     }
   }
 
@@ -186,6 +188,7 @@ class MultiRoomService : Service() {
    * MA's own API can.
    */
   private fun onTransport(cmd: String) {
+    if (!callbacks.isActive) return
     Log.i(TAG, "transport '$cmd' → Music Assistant")
     when (cmd) {
       // Pausing from our own card: hold it as paused so the control flips to "resume"
@@ -193,7 +196,7 @@ class MultiRoomService : Service() {
       // immediately for a snappy UI; the MA command follows.
       "pause" -> {
         userPaused = true
-        lastPlaying?.let { p -> main.post { session?.let { present(it, p, lastCover, playing = false) } } }
+        lastPlaying?.let { p -> callbacks.post { session?.let { present(it, p, lastCover, playing = false) } } }
       }
       "play" -> userPaused = false
     }
@@ -255,6 +258,8 @@ class MultiRoomService : Service() {
   }
 
   override fun onDestroy() {
+    callbacks.stop()
+    main.removeCallbacksAndMessages(null)
     MultiRoomStatus.text = "Off"
     stopMaPoller()
     client?.stop()
@@ -263,6 +268,7 @@ class MultiRoomService : Service() {
       session?.isActive = false
       session?.release()
     }
+    session = null
     super.onDestroy()
   }
 

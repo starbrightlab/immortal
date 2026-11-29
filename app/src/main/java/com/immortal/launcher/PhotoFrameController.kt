@@ -94,6 +94,7 @@ class PhotoFrameController(
   // network call), so an 8s geocode lookup can never stall the image-decode pipeline on [io].
   private val metaIo = singleThread()
   private val ui = Handler(Looper.getMainLooper())
+  private val callbacks = ControllerCallbacks { ui.post(it) }
 
   private class PhotoLayer(
       val blurPhoto: ImageView,
@@ -258,6 +259,7 @@ class PhotoFrameController(
 
   /** Hosts forward their touch events here. */
   fun onTouch(ev: MotionEvent) {
+    if (!callbacks.isActive) return
     // While the timer alarm is showing, the slide-to-stop owns the touch stream.
     if (faceRenderer.handleAlarmTouch(ev)) return
     when (ev.actionMasked) {
@@ -285,7 +287,9 @@ class PhotoFrameController(
 
   val view: View by lazy { buildUi() }
 
+  /** Starts a new controller. Hosts create a fresh instance for each frame session. */
   fun start() {
+    if (!callbacks.start()) return
     settings = ScreensaverConfig.load(context)
     // Caching off? Reclaim any space a previous "on" session left behind (best-effort, off-thread).
     if (!settings.cacheEnabled) Thread { MediaCache.purge(context) }.start()
@@ -304,28 +308,30 @@ class PhotoFrameController(
     val ttsEnabled = showWelcome && settings.welcomeEnabled && welcomeCfg.enableTts
     if (ttsEnabled) {
       tts = TextToSpeech(context) { status ->
-        if (status == TextToSpeech.SUCCESS && !ttsReady) {
-          tts?.language = Locale.US
-          tts?.setPitch(1.0f)
-          tts?.setSpeechRate(0.9f)
-          // Apply the user's chosen voice; if none chosen, auto-pick the highest-quality
-          // voice the device has so the greeting sounds as good as possible by default.
-          runCatching {
-            val voices = tts?.voices
-            val chosen =
-                if (welcomeCfg.ttsVoice.isNotBlank()) voices?.firstOrNull { it.name == welcomeCfg.ttsVoice }
-                else voices
-                    ?.filter { it.locale.language == Locale.US.language && !it.isNetworkConnectionRequired }
-                    ?.maxByOrNull { it.quality }
-            chosen?.let {
-              tts?.language = it.locale
-              tts?.voice = it
+        callbacks.post {
+          if (status == TextToSpeech.SUCCESS && !ttsReady) {
+            tts?.language = Locale.US
+            tts?.setPitch(1.0f)
+            tts?.setSpeechRate(0.9f)
+            // Apply the user's chosen voice; if none chosen, auto-pick the highest-quality
+            // voice the device has so the greeting sounds as good as possible by default.
+            runCatching {
+              val voices = tts?.voices
+              val chosen =
+                  if (welcomeCfg.ttsVoice.isNotBlank()) voices?.firstOrNull { it.name == welcomeCfg.ttsVoice }
+                  else voices
+                      ?.filter { it.locale.language == Locale.US.language && !it.isNetworkConnectionRequired }
+                      ?.maxByOrNull { it.quality }
+              chosen?.let {
+                tts?.language = it.locale
+                tts?.voice = it
+              }
             }
-          }
-          ttsReady = true
-          pendingSpeech?.let { text ->
-            speakWelcome(text, welcomeCfg)
-            pendingSpeech = null
+            ttsReady = true
+            pendingSpeech?.let { text ->
+              speakWelcome(text, welcomeCfg)
+              pendingSpeech = null
+            }
           }
         }
       }
@@ -338,7 +344,7 @@ class PhotoFrameController(
     // always-on dream process is never put at risk.
     if (settings.gestureWave) {
       runCatching {
-        gestureCamera = GestureCamera(context) { ui.post { runCatching { next() } } }.also { it.start() }
+        gestureCamera = GestureCamera(context) { callbacks.post { runCatching { next() } } }.also { it.start() }
       }
     }
 
@@ -357,7 +363,7 @@ class PhotoFrameController(
           val list =
               if (LocalMedia.isAccessible(source.path)) LocalMedia.enumerate(source.path, source.includeVideo)
               else emptyList()
-          ui.post {
+          callbacks.post {
             if (list.isNotEmpty()) {
               playlist = if (source.shuffle) list.shuffled() else list
               localMode = true
@@ -375,7 +381,7 @@ class PhotoFrameController(
         io.execute {
           val album = RemoteAlbum.fetch(source.url, m.widthPixels, m.heightPixels)
           val urls = album?.photoUrls.orEmpty()
-          ui.post {
+          callbacks.post {
             if (urls.isNotEmpty()) {
               remoteUrls = if (source.shuffle) urls.shuffled() else urls
               remoteHeaders = album?.headers.orEmpty()
@@ -404,7 +410,7 @@ class PhotoFrameController(
           val media =
               ImmichSource.listMedia(source.url, source.key, source.albumId, source.includeVideo)
                   .orEmpty()
-          ui.post {
+          callbacks.post {
             if (media.isNotEmpty()) {
               val ordered = if (source.shuffle) media.shuffled() else media
               remoteUrls = ordered.map { it.url }
@@ -435,7 +441,7 @@ class PhotoFrameController(
           val media =
               DavSource.listMedia(source.url, source.user, source.pass, source.includeVideo)
                   .orEmpty()
-          ui.post {
+          callbacks.post {
             if (media.isNotEmpty()) {
               val ordered = if (source.shuffle) media.shuffled() else media
               remoteUrls = ordered.map { it.url }
@@ -460,11 +466,13 @@ class PhotoFrameController(
                 user = source.user,
                 password = source.pass,
             )
+        smbSource = src
         io.execute {
-          val paths = if (src.connect()) src.listImages() else emptyList()
-          ui.post {
+          val paths = synchronized(src) {
+            if (callbacks.isActive && src.connect()) src.listImages() else emptyList()
+          }
+          callbacks.post {
             if (paths.isNotEmpty()) {
-              smbSource = src
               remoteUrls = if (source.shuffle) paths.shuffled() else paths
               remoteFetch = { p -> src.openStream(p)?.use { decodeBoundedStream(it) } }
               remoteMode = true
@@ -473,7 +481,6 @@ class PhotoFrameController(
               advanceRemote(+1)
             } else {
               // Share unreachable / no images → never leave the frame blank.
-              src.close()
               startWeb()
             }
           }
@@ -512,7 +519,8 @@ class PhotoFrameController(
   }
 
   fun stop() {
-    ui.removeCallbacks(dashboardCycle)
+    if (!callbacks.stop()) return
+    gen++
     ui.removeCallbacksAndMessages(null)
     runCatching { gestureCamera?.stop() }
     gestureCamera = null
@@ -524,16 +532,25 @@ class PhotoFrameController(
     pendingSpeech = null
     cancelKenBurns()
     faceRenderer.stop()
-    if (this::videoView.isInitialized) runCatching { videoView.stopPlayback() }
+    if (this::videoView.isInitialized) {
+      videoView.setOnPreparedListener(null)
+      videoView.setOnCompletionListener(null)
+      videoView.setOnErrorListener(null)
+      runCatching { videoView.stopPlayback() }
+    }
     webView?.let { runCatching { it.stopLoading(); it.destroy() } }
     webView = null
-    // Close the SMB connection off-thread (network I/O) before the io executor is killed.
-    smbSource?.let { s -> Thread { runCatching { s.close() } }.start() }
-    smbSource = null
     io.shutdownNow()
     sideIo.shutdownNow()
     metaIo.shutdownNow()
     transcodeIo.shutdownNow()
+    closeSmbSource()
+  }
+
+  private fun closeSmbSource() {
+    val source = smbSource ?: return
+    smbSource = null
+    Thread { synchronized(source) { source.close() } }.start()
   }
 
   // --- UI ---------------------------------------------------------------------
@@ -625,13 +642,13 @@ class PhotoFrameController(
 
   private fun publishCaption(meta: PhotoCaption.Meta?, g: Int) {
     if (meta == null || meta.isEmpty) {
-      ui.post { if (g == gen) faceRenderer.setCaption(null, null) }
+      callbacks.post { if (g == gen) faceRenderer.setCaption(null, null) }
       return
     }
     // Resolve the place name on this background thread (network) before touching the UI.
     val place = if (meta.hasLocation) PhotoCaption.placeName(meta.lat!!, meta.lng!!) else null
     val date = PhotoCaption.formatDate(meta.dateMillis)
-    ui.post { if (g == gen) faceRenderer.setCaption(place, date) }
+    callbacks.post { if (g == gen) faceRenderer.setCaption(place, date) }
   }
 
   /** A clean upcoming-events panel top-right, over the photo. Its own translucent
@@ -1013,7 +1030,7 @@ class PhotoFrameController(
         add("“${q.text}”  — ${q.author}")
       }
       val txt = lines.joinToString("\n")
-      ui.post {
+      callbacks.post {
         if (dashboardVisible && txt.isNotBlank()) {
           dashAlmanac.text = txt
           dashAlmanac.visibility = View.VISIBLE
@@ -1024,7 +1041,7 @@ class PhotoFrameController(
       val ev = runCatching {
         if (CalendarHelper.hasPermission(context)) CalendarHelper.upcoming(context).firstOrNull() else null
       }.getOrNull()
-      ui.post {
+      callbacks.post {
         if (ev != null) {
           val cal = Calendar.getInstance().apply { timeInMillis = ev.begin }
           val whenStr =
@@ -1060,7 +1077,7 @@ class PhotoFrameController(
     sideIo.execute {
       // Shared resilient fetch: cached location + multi-provider geolocation.
       val w = Weather.fetch(context)
-      if (w.isNotBlank()) weatherText = w
+      if (w.isNotBlank()) callbacks.post { weatherText = w }
     }
   }
 
@@ -1115,7 +1132,7 @@ class PhotoFrameController(
           if (settings.usesCalendar && !url.isNullOrBlank()) {
             sideIo.execute {
               val events = CalendarFeed.fetch(url)
-              ui.post {
+              callbacks.post {
                 calendarEvents = events
                 renderCalendar()
               }
@@ -1129,6 +1146,7 @@ class PhotoFrameController(
       }
   // --- navigation (branches on the active source) -----------------------------
   fun next() {
+    if (!callbacks.isActive) return
     when {
       localMode -> advanceLocal(+1)
       remoteMode -> advanceRemote(+1)
@@ -1137,6 +1155,7 @@ class PhotoFrameController(
   }
 
   fun prev() {
+    if (!callbacks.isActive) return
     when {
       localMode -> advanceLocal(-1)
       remoteMode -> advanceRemote(-1)
@@ -1168,7 +1187,7 @@ class PhotoFrameController(
     stopVideo()
     io.execute {
       val bmp = runCatching { decodeCorrected(path) }.getOrNull()
-      ui.post {
+      callbacks.post {
         if (g != gen) return@post // superseded by a newer advance
         if (bmp == null) {
           advanceLocal(+1) // skip an unreadable file
@@ -1275,14 +1294,13 @@ class PhotoFrameController(
     videoView.visibility = View.VISIBLE
     runCatching {
           videoView.setOnPreparedListener { mp ->
+            if (g != gen) return@setOnPreparedListener
             mp.isLooping = false
             runCatching { mp.setVolume(0f, 0f) } // a screensaver shouldn't blare audio
             // Some streams only report their real dimensions after prepare.
             mp.setOnVideoSizeChangedListener { _, w, h -> if (g == gen) applyVideoFit(w, h) }
-            if (g == gen) {
-              applyVideoFit(mp.videoWidth, mp.videoHeight)
-              videoView.start()
-            }
+            applyVideoFit(mp.videoWidth, mp.videoHeight)
+            videoView.start()
           }
           videoView.setOnCompletionListener {
             if (g == gen) advanceLocal(+1)
@@ -1325,7 +1343,7 @@ class PhotoFrameController(
           io.execute {
             val fresh = RemoteAlbum.fetch(shareUrl, m.widthPixels, m.heightPixels)
             val urls = fresh?.photoUrls.orEmpty()
-            ui.post {
+            callbacks.post {
               if (remoteMode && urls.isNotEmpty()) {
                 remoteUrls = urls
                 remoteHeaders = fresh?.headers.orEmpty()
@@ -1375,7 +1393,7 @@ class PhotoFrameController(
     stopVideo()
     io.execute {
       val bmp = runCatching { fetchRemoteImage(url) }.getOrNull()
-      ui.post {
+      callbacks.post {
         if (g != gen) return@post // superseded by a newer advance
         if (!remoteMode) return@post // raced with startWeb() flipping us off
         if (bmp == null) {
@@ -1432,22 +1450,21 @@ class PhotoFrameController(
     videoView.visibility = View.VISIBLE
     runCatching {
           videoView.setOnPreparedListener { mp ->
+            if (g != gen) return@setOnPreparedListener
             mp.isLooping = false
             runCatching { mp.setVolume(0f, 0f) } // a screensaver shouldn't blare audio
             // Some streams only report their real dimensions after prepare.
             mp.setOnVideoSizeChangedListener { _, w, h -> if (g == gen) applyVideoFit(w, h) }
-            if (g == gen) {
-              remoteFailStreak = 0
-              remoteReresolveStreak = 0
-              applyVideoFit(mp.videoWidth, mp.videoHeight)
-              videoView.start()
-            }
+            remoteFailStreak = 0
+            remoteReresolveStreak = 0
+            applyVideoFit(mp.videoWidth, mp.videoHeight)
+            videoView.start()
           }
           videoView.setOnCompletionListener {
             if (g == gen) advanceRemote(+1)
           }
           videoView.setOnErrorListener { _, _, _ ->
-            dropCorruptCache()
+            if (callbacks.isActive) dropCorruptCache()
             if (g == gen) {
               remoteFailStreak++
               advanceRemote(+1)
@@ -1491,7 +1508,7 @@ class PhotoFrameController(
     io.execute {
       val fresh = RemoteAlbum.fetch(shareUrl, m.widthPixels, m.heightPixels)
       val urls = fresh?.photoUrls.orEmpty()
-      ui.post {
+      callbacks.post {
         remoteReresolving = false
         if (!remoteMode) return@post // raced with a source change / startWeb()
         if (urls.isNotEmpty()) {
@@ -1516,8 +1533,7 @@ class PhotoFrameController(
     remoteVideos = emptySet()
     remoteFetch = null
     poolLive = false
-    smbSource?.let { s -> io.execute { runCatching { s.close() } } }
-    smbSource = null
+    closeSmbSource()
     ui.removeCallbacks(remoteTick)
     ui.removeCallbacks(remoteRefresh)
     ui.removeCallbacks(poolSyncTick)
@@ -1546,7 +1562,7 @@ class PhotoFrameController(
   private fun loadFresh() {
     io.execute {
       val bmp = fetchWebPhoto() ?: return@execute
-      ui.post {
+      callbacks.post {
         photo.visibility = View.VISIBLE
         if (history.size >= 6) history.removeAt(0) // cap memory; GC reclaims
         history.add(bmp)
@@ -2193,7 +2209,7 @@ class PhotoFrameController(
       p.reconcile(cache) // drop missing entries; delete a previous source's files
       val resident = p.snapshot()
       val listed = if (resident.isEmpty()) lister() else null
-      ui.post {
+      callbacks.post {
         pool = p
         if (resident.isNotEmpty()) {
           Log.i(TAG, "pool: playing ${resident.size} resident items (${cache.sizeBytes() / MB}MB)")
@@ -2257,7 +2273,7 @@ class PhotoFrameController(
   private fun runPoolSync(prefetched: List<CachePool.Entry>?) {
     val cache = mediaCache ?: return
     val p = pool ?: return
-    if (!remoteMode || poolSyncRunning) return
+    if (!callbacks.isActive || !remoteMode || poolSyncRunning) return
     val now = System.currentTimeMillis()
     if (!CachePool.isDue(p.lastSyncMs, now, poolSyncIntervalMs())) {
       schedulePoolSync(p.lastSyncMs + poolSyncIntervalMs() - now)
@@ -2310,7 +2326,7 @@ class PhotoFrameController(
                   p.add(e)
                   added++
                   streak = 0
-                  ui.post { poolAdded(e) }
+                  callbacks.post { poolAdded(e) }
                 } else {
                   if (transcodeIo.isShutdown) {
                     cut = true // stopped mid-download: not a failure of the source
@@ -2333,7 +2349,7 @@ class PhotoFrameController(
                   TAG,
                   "pool sync ${if (complete) "done" else "incomplete"}: +$added, $failed failed, " +
                       "${p.size()} resident, cache=${cache.sizeBytes() / MB}MB")
-              ui.post {
+              callbacks.post {
                 if (!remoteMode || transcodeIo.isShutdown) return@post // source changed / stopped
                 if (poolLive) switchLiveToPool()
                 schedulePoolSync(if (complete) poolSyncIntervalMs() else CachePool.RETRY_MS)
@@ -2354,7 +2370,7 @@ class PhotoFrameController(
     entries.forEach { cache.delete(it.url, it.isVideo) }
     Log.i(TAG, "pool: dropped ${entries.size} items ($why)")
     val urls = entries.mapTo(HashSet()) { it.url }
-    ui.post { poolRemoved(urls) }
+    callbacks.post { poolRemoved(urls) }
   }
 
   /**

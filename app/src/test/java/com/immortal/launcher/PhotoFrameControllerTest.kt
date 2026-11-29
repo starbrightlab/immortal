@@ -1,6 +1,7 @@
 package com.immortal.launcher
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,5 +56,44 @@ class PhotoFrameControllerTest {
     ex.execute { lateRan = true }
     assertTrue(ex.awaitTermination(5, TimeUnit.SECONDS))
     assertFalse(lateRan)
+  }
+
+  @Test
+  fun controllerCallbacks_dropWorkPostedAcrossTeardown() {
+    val queue = ArrayDeque<Runnable>()
+    val executor = Executors.newSingleThreadExecutor()
+    lateinit var callbacks: ControllerCallbacks
+    callbacks = ControllerCallbacks { pending ->
+      callbacks.stop()
+      queue.clear()
+      executor.shutdownNow()
+      queue.addLast(pending)
+    }
+    assertTrue(callbacks.start())
+    var ran = false
+    callbacks.post {
+      ran = true
+      executor.execute {}
+    }
+    queue.removeFirst().run()
+    assertFalse(ran)
+    callbacks.post { ran = true }
+    assertTrue(queue.isEmpty())
+    assertFalse(callbacks.start())
+  }
+
+  @Test
+  fun controllerCallbacks_deliverWorkWhileActive() {
+    val queue = ArrayDeque<Runnable>()
+    val callbacks = ControllerCallbacks { queue.addLast(it) }
+    assertTrue(callbacks.start())
+    assertFalse(callbacks.start())
+    var ran = false
+    callbacks.post { ran = true }
+    assertFalse(ran)
+    queue.removeFirst().run()
+    assertTrue(ran)
+    assertTrue(callbacks.stop())
+    assertFalse(callbacks.stop())
   }
 }

@@ -51,6 +51,7 @@ class FaceRenderer(
 ) {
   private val io = Executors.newSingleThreadExecutor()
   private val ui = Handler(Looper.getMainLooper())
+  private val callbacks = ControllerCallbacks { ui.post(it) }
   private val assets = AssetResolver(context)
 
   private var face: Face = Face("immortal-classic")
@@ -120,6 +121,7 @@ class FaceRenderer(
   private var captionDate: TextView? = null
 
   fun start(face: Face) {
+    if (!callbacks.start()) return
     this.face = face
     antiBurnInOn = ScreensaverConfig.load(context).antiBurnIn
     buildOverlay()
@@ -128,15 +130,16 @@ class FaceRenderer(
     // Now-playing is independent of the face (see buildOverlay): subscribe whenever the user has
     // the setting on, so music shows on every face — even the full-bleed flip clock.
     if (ScreensaverConfig.load(context).showNowPlaying) {
-      npListener = NowPlayingHub.Listener { state -> ui.post { updateNowPlaying(state) } }
+      npListener = NowPlayingHub.Listener { state -> callbacks.post { updateNowPlaying(state) } }
       NowPlayingHub.addListener(npListener!!)
     }
   }
 
   fun stop() {
-    ui.removeCallbacksAndMessages(null)
+    if (!callbacks.stop()) return
     npListener?.let { NowPlayingHub.removeListener(it) }
     npListener = null
+    ui.removeCallbacksAndMessages(null)
     clockFace?.dispose()
     io.shutdownNow()
   }
@@ -462,7 +465,7 @@ class FaceRenderer(
       if (want.isNotBlank())
           io.execute {
             val bmp = runCatching { downloadBitmap(want) }.getOrNull()
-            ui.post { if (lastArtUrl == want) art.setImageBitmap(bmp) }
+            callbacks.post { if (lastArtUrl == want) art.setImageBitmap(bmp) }
           }
     }
   }
@@ -576,7 +579,7 @@ class FaceRenderer(
         override fun run() {
           io.execute {
             val w = Weather.fetch(context)
-            if (w.isNotBlank()) weatherText = w
+            if (w.isNotBlank()) callbacks.post { weatherText = w }
           }
           ui.postDelayed(this, weatherRefreshMs)
         }
