@@ -270,4 +270,48 @@ class RemoteAlbumTest {
     val token = RemoteAlbum.extractGoogleContinuationToken(sampleText)
     assertTrue(token != null && token.startsWith("CAESa"))
   }
+
+  @Test
+  fun oneDrive_recognisesShareLinks() {
+    assertTrue(RemoteAlbum.isSupported("https://1drv.ms/f/c/0123abcd/IgB_example-Token?e=xY1"))
+    assertTrue(RemoteAlbum.isSupported("https://onedrive.live.com/redir?resid=ABC!123&authkey=!xyz"))
+    assertFalse(RemoteAlbum.isOneDrive("https://1drv.ms/"))
+    assertFalse(RemoteAlbum.isOneDrive("https://example.com/1drv.ms/f/abc"))
+    assertEquals("OneDrive", RemoteAlbum.providerName("https://1drv.ms/f/c/0123abcd/IgB_x"))
+  }
+
+  @Test
+  fun oneDriveShareId_isUnpaddedBase64Url() {
+    assertEquals(
+        "u!aHR0cHM6Ly8xZHJ2Lm1zL2YvYy8wMTIzYWJjZC9JZ0JfZXhhbXBsZS1Ub2tlbj9lPXhZMQ",
+        RemoteAlbum.oneDriveShareId("  https://1drv.ms/f/c/0123abcd/IgB_example-Token?e=xY1 "))
+  }
+
+  @Test
+  fun resizeOneDriveThumbnail_onlyTouchesSizeParams() {
+    val url = "https://x-mediap.svc.ms/transform/thumbnail?provider=spo&srcwidth=5&width=800&height=800&cb=1"
+    assertEquals(
+        "https://x-mediap.svc.ms/transform/thumbnail?provider=spo&srcwidth=5&width=1920&height=1920&cb=1",
+        RemoteAlbum.resizeOneDriveThumbnail(url, 1920))
+  }
+
+  @Test
+  fun oneDrivePhotoUrls_keepsImagesPrefersThumbnails() {
+    val page =
+        JSONObject(
+            """
+            {"value":[
+              {"name":"a.jpg","file":{"mimeType":"image/jpeg"},
+               "@content.downloadUrl":"https://dl/a",
+               "thumbnails":[{"large":{"url":"https://t/a?width=800&height=800"}}]},
+              {"name":"b.png","file":{"mimeType":"image/png"},"@content.downloadUrl":"https://dl/b"},
+              {"name":"clip.mp4","file":{"mimeType":"video/mp4"},"@content.downloadUrl":"https://dl/c"},
+              {"name":"Sub","folder":{"childCount":3}},
+              {"name":"broken.jpg","file":{"mimeType":"image/jpeg"}}
+            ]}
+            """)
+    assertEquals(
+        listOf("https://t/a?width=1280&height=1280", "https://dl/b"),
+        RemoteAlbum.oneDrivePhotoUrls(page, 1280))
+  }
 }
