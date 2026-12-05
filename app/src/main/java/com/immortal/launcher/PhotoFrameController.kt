@@ -380,7 +380,10 @@ class PhotoFrameController(
               remoteUrls = if (source.shuffle) urls.shuffled() else urls
               remoteHeaders = album?.headers.orEmpty()
               remoteMode = true
-              remoteIndex = -1
+              // In order: carry on from today's last photo instead of replaying from the top.
+              remoteIndex =
+                  if (source.shuffle) -1
+                  else FramePosition.resumeIndex(context, source.url, remoteUrls.size)
               remoteFailStreak = 0
               advanceRemote(+1)
               scheduleRemoteRefresh()
@@ -1358,6 +1361,7 @@ class PhotoFrameController(
     }
     gen++
     remoteIndex = ((remoteIndex + dir) % remoteUrls.size + remoteUrls.size) % remoteUrls.size
+    if (!settings.shuffle) FramePosition.save(context, settings.albumUrl, remoteIndex)
     val url = remoteUrls[remoteIndex]
     val g = gen
     if (url in remoteVideos) {
@@ -1497,7 +1501,9 @@ class PhotoFrameController(
         if (urls.isNotEmpty()) {
           remoteUrls = if (settings.shuffle) urls.shuffled() else urls
           remoteHeaders = fresh?.headers.orEmpty()
-          remoteIndex = -1
+          remoteIndex =
+              if (settings.shuffle) -1
+              else FramePosition.resumeIndex(context, shareUrl, remoteUrls.size)
           remoteFailStreak = 0
           advanceRemote(+1)
         } else {

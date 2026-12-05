@@ -1,5 +1,6 @@
 package com.immortal.launcher
 
+import android.util.Log
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -7,8 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Fetch direct image URLs from a public iCloud Shared Album, Google Photos, or
- * Synology Photos shared-album link — no account or API key, only links the owner
+ * Fetch direct image URLs from a public iCloud Shared Album, Google Photos,
+ * Synology Photos, or OneDrive shared-folder link — no account or API key, only links the owner
  * marked "anyone with the link can view". On any failure [fetch] returns null and
  * the caller falls back to the default web feed so the photo frame is never blank.
  *
@@ -30,7 +31,7 @@ object RemoteAlbum {
 
   fun isSupported(url: String): Boolean {
     val u = url.trim()
-    return isIcloud(u) || isGooglePhotos(u) || isSynologyPhotos(u)
+    return isIcloud(u) || isGooglePhotos(u) || isSynologyPhotos(u) || isOneDrive(u)
   }
 
   fun providerName(url: String): String =
@@ -38,6 +39,7 @@ object RemoteAlbum {
         isIcloud(url) -> "iCloud Shared Album"
         isGooglePhotos(url) -> "Google Photos"
         isSynologyPhotos(url) -> "Synology Photos"
+        isOneDrive(url) -> "OneDrive"
         else -> "Shared album"
       }
 
@@ -67,9 +69,11 @@ object RemoteAlbum {
             isIcloudLegacy(url) -> fetchIcloud(url, screenW, screenH)
             isGooglePhotos(url) -> fetchGoogle(url, screenW, screenH)
             isSynologyPhotos(url) -> fetchSynology(url)
+            isOneDrive(url) -> fetchOneDrive(url, screenW, screenH)
             else -> null
           }
         }
+        .onFailure { Log.w(TAG, "album fetch failed for ${providerName(url)}", it) }
         .getOrNull()
   }
 
@@ -632,6 +636,139 @@ object RemoteAlbum {
   }
 
   private fun jsonString(value: String): String = JSONObject.quote(value)
+
+  // --- OneDrive shared folders -------------------------------------------------
+
+  private const val TAG = "ImmortalAlbum"
+  private const val ONEDRIVE_API = "https://my.microsoftpersonalcontent.com/_api/v2.0"
+  private const val ONEDRIVE_TOKEN_URL = "https://api-badgerp.svc.ms/v1.0/token"
+  // The public app id OneDrive's own web viewer uses to open "anyone with the link" shares.
+  private const val ONEDRIVE_WEB_APP_ID = "5cbed6ac-a083-4e14-b191-b4ba07653de2"
+  // Large pages + only the fields we read: a 1,700-photo folder lists in ~12 s / 3 MB instead
+  // of ~48 s / 13 MB, which on a Portal is the difference between a quick start and a long black screen.
+  private const val ONEDRIVE_PAGE_SIZE = 1000
+  private const val ONEDRIVE_MAX_PAGES = 50
+
+  /** `1drv.ms/...` short links and full `onedrive.live.com` share links. */
+  fun isOneDrive(url: String): Boolean {
+    val parsed = runCatching { URL(url.trim()) }.getOrNull() ?: return false
+    if (parsed.protocol != "https" && parsed.protocol != "http") return false
+    val host = parsed.host.lowercase()
+    val hasPath = parsed.path.trim('/').isNotEmpty()
+    return hasPath && (host == "1drv.ms" || host == "onedrive.live.com")
+  }
+
+  /**
+   * A OneDrive "anyone with the link" folder. Personal OneDrive no longer answers the
+   * documented anonymous `shares` API (it now returns 401), so this does what OneDrive's
+   * web viewer does: mint a short-lived anonymous token, then list the share's children
+   * with their thumbnails. Each photo is a pre-signed thumbnail URL resized to the
+   * screen, so no headers are needed to download it (and the frame never pulls the
+   * multi-megabyte originals). The URLs expire after a while; the controller re-fetches
+   * the album on its normal refresh, which mints fresh ones.
+   */
+  private fun fetchOneDrive(url: String, screenW: Int, screenH: Int): Album? {
+    val token = oneDriveAnonymousToken() ?: return null.also { Log.w(TAG, "OneDrive: no anonymous token") }
+    val headers = mapOf("Authorization" to "Badger $token", "Prefer" to "autoredeem")
+    val share = "$ONEDRIVE_API/shares/${oneDriveShareId(url)}/driveitem"
+    val maxDim = maxOf(screenW, screenH)
+
+    val title =
+        runCatching {
+              JSONObject(httpGetResponse("$share?\$select=name", headers)!!.body)
+                  .optString("name", "")
+                  .ifBlank { null }
+            }
+            .getOrNull()
+
+    val out = ArrayList<String>()
+    var next: String? =
+        "$share/children?\$select=id,name,file,folder" +
+            "&\$expand=thumbnails(\$select=large)&\$top=$ONEDRIVE_PAGE_SIZE"
+    var pages = 0
+    while (next != null && pages < ONEDRIVE_MAX_PAGES) {
+      // Contained per page, like the other providers: a failed later page keeps the
+      // photos already collected.
+      val page = runCatching { JSONObject(httpGetResponse(next, headers)!!.body) }.getOrNull()
+      if (page == null) {
+        if (pages == 0) return null.also { Log.w(TAG, "OneDrive: share listing failed (unshared or link changed?)") }
+        break
+      }
+      out.addAll(oneDrivePhotoUrls(page, maxDim))
+      next = page.optString("@odata.nextLink", "").ifBlank { null }
+      pages++
+    }
+    return Album(title, out)
+  }
+
+  /** The image entries of one `children` page, as screen-sized download URLs. */
+  internal fun oneDrivePhotoUrls(page: JSONObject, maxDim: Int): List<String> {
+    val items = page.optJSONArray("value") ?: return emptyList()
+    val out = ArrayList<String>()
+    for (i in 0 until items.length()) {
+      val item = items.optJSONObject(i) ?: continue
+      if (item.has("folder")) continue
+      val mime = item.optJSONObject("file")?.optString("mimeType", "").orEmpty()
+      if (!mime.startsWith("image/")) continue
+      val large =
+          item.optJSONArray("thumbnails")?.optJSONObject(0)?.optJSONObject("large")?.optString("url", "")
+      val photo =
+          when {
+            !large.isNullOrBlank() -> resizeOneDriveThumbnail(large, maxDim)
+            else -> item.optString("@content.downloadUrl", "").ifBlank { null }
+          } ?: continue
+      out.add(photo)
+    }
+    return out
+  }
+
+  /**
+   * OneDrive's "large" thumbnail is 800px, but the thumbnail service renders any size
+   * asked for in its `width`/`height` query (bounding box, aspect kept, EXIF rotation
+   * applied), so request the screen's longer edge.
+   */
+  internal fun resizeOneDriveThumbnail(url: String, maxDim: Int): String =
+      url.replace(Regex("""([?&])width=\d+"""), "$1width=$maxDim")
+          .replace(Regex("""([?&])height=\d+"""), "$1height=$maxDim")
+
+  /** The `shares` API id for a sharing link: `u!` + unpadded base64url of the URL. */
+  internal fun oneDriveShareId(url: String): String = "u!" + base64Url(url.trim().toByteArray(Charsets.UTF_8))
+
+  private fun base64Url(bytes: ByteArray): String {
+    val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    val sb = StringBuilder()
+    var i = 0
+    while (i < bytes.size) {
+      val b0 = bytes[i].toInt() and 0xff
+      val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xff else 0
+      val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xff else 0
+      sb.append(abc[b0 shr 2])
+      sb.append(abc[((b0 and 0x03) shl 4) or (b1 shr 4)])
+      if (i + 1 < bytes.size) sb.append(abc[((b1 and 0x0f) shl 2) or (b2 shr 6)])
+      if (i + 2 < bytes.size) sb.append(abc[b2 and 0x3f])
+      i += 3
+    }
+    return sb.toString()
+  }
+
+  private fun oneDriveAnonymousToken(): String? {
+    val c = URL(ONEDRIVE_TOKEN_URL).openConnection() as HttpURLConnection
+    c.connectTimeout = 8000
+    c.readTimeout = SLOW_READ_TIMEOUT_MS
+    c.requestMethod = "POST"
+    c.doOutput = true
+    c.setRequestProperty("Content-Type", "application/json")
+    c.setRequestProperty("User-Agent", USER_AGENT)
+    val body = JSONObject().put("appId", ONEDRIVE_WEB_APP_ID).toString()
+    return runCatching {
+          c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+          val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+          JSONObject(text).optString("token", "").ifBlank { null }
+        }
+        .onFailure { Log.w(TAG, "OneDrive token request failed", it) }
+        .getOrNull()
+        .also { runCatching { c.disconnect() } }
+  }
 
   private fun buildUrl(base: String, params: Map<String, String>): String =
       buildString {
