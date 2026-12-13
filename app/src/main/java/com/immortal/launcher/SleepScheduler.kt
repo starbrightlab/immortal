@@ -334,6 +334,11 @@ object SleepScheduler {
 
   /** The window-start alarm fired: enter the rest state and arm tomorrow's alarms. */
   fun onWindowStart(context: Context) {
+    if (!isOvernightNow(context)) {
+      Log.i(TAG, "overnight start alarm fired outside window (NTP/clock jump); rescheduling")
+      scheduleOvernight(context)
+      return
+    }
     Log.i(TAG, "overnight start")
     enterOvernightRest(context)
     scheduleOvernight(context)
@@ -351,6 +356,11 @@ object SleepScheduler {
 
   /** The window-end alarm fired: restore the screensaver per the user's setting, re-arm tomorrow. */
   fun onWindowEnd(context: Context) {
+    if (isOvernightNow(context)) {
+      Log.i(TAG, "overnight end alarm fired inside window (NTP/clock jump); rescheduling")
+      scheduleOvernight(context)
+      return
+    }
     Log.i(TAG, "overnight end → restore screensaver")
     SettingsGuard.reaffirmScreensaver(context)
     scheduleOvernight(context)
