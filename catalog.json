@@ -367,6 +367,23 @@
           "author": "Dan Sgranfetto",
           "homepage": "https://github.com/sgranman/portalsnap",
           "submittedBy": "sgranman"
+        },
+        {
+          "name": "Stillwatch WX",
+          "packageName": "dev.portal.weather",
+          "source": "url",
+          "apkUrl": "https://github.com/thatchmanai/stillwatch-wx/releases/download/v2.92/stillwatch-wx.apk",
+          "versionCode": 103,
+          "minSdk": 28,
+          "description": "A calm, always-on weather face for Meta Portal: clock, forecasts, radar, and alerts. No account, no ads, no tracking.",
+          "longDescription": "Stillwatch WX turns a Meta Portal into a quiet, always-on weather station: a big readable clock, current conditions, the next hours, a 7-day outlook, animated precipitation radar, and real severe-weather alerting (NWS / FEMA IPAWS) — all in a single framework-only Android app with no Google services. No account, no ads, no analytics, no server: Stillwatch watches the weather, not you. Source-available under PolyForm Noncommercial 1.0.0.",
+          "iconUrl": "https://raw.githubusercontent.com/thatchmanai/stillwatch-wx/master/docs/icon.png",
+          "author": "Scott Thatcher",
+          "homepage": "https://github.com/thatchmanai/stillwatch-wx",
+          "submittedBy": "thatchmanai",
+          "devices": [
+            "touch"
+          ]
         }
       ]
     }
