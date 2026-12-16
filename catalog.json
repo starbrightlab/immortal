@@ -120,6 +120,20 @@
           "iconUrl": "https://f-droid.org/repo/org.breezyweather/en-US/icon.png",
           "author": "Breezy Weather contributors",
           "homepage": "https://github.com/breezy-weather/breezy-weather"
+        },
+        {
+          "name": "Beacon",
+          "packageName": "com.sachshaus.beacon",
+          "source": "url",
+          "apkUrl": "https://github.com/asachs01/beacon/releases/latest/download/beacon.apk",
+          "versionUrl": "https://github.com/asachs01/beacon/releases/latest/download/version.json",
+          "minSdk": 24,
+          "description": "Self-hosted family dashboard: shared calendar, chores, meals and photos. Needs a Beacon server.",
+          "longDescription": "Beacon is an open-source family command center for wall tablets, a self-hosted alternative to Skylight. It shows the family calendar, chore charts, meal plans, weather and a photo slideshow on one screen. The app connects to your own Beacon server, which runs as a Home Assistant add-on or as a standalone server, so you need one of those set up first. No subscription and no cloud account. Setup docs: https://beaconfamily.app",
+          "iconUrl": "https://raw.githubusercontent.com/asachs01/beacon/v1.65.1/src/assets/beacon-app-icon-512.png",
+          "author": "Aaron Sachs",
+          "homepage": "https://github.com/asachs01/beacon",
+          "submittedBy": "asachs01"
         }
       ]
     },
