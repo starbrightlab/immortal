@@ -68,8 +68,9 @@ Which sources can fill these in depends on what survives to the Portal:
 - **Immich** supplies all five. The frame asks the server for each photo as it comes up
   (`GET /api/assets/{id}`) and caches the answer, so a looping album asks once per photo. This
   works with **Store media on this device** on too: the asset id is read back out of the photo's
-  own URL, so a photo replayed from the on-device pool is still captioned even though that pool
-  plays without contacting the server.
+  own URL, so a photo replayed from the on-device pool is captioned as well. The details themselves
+  are only kept for the current screensaver session, so while the server is unreachable a photo it
+  hasn't answered for yet plays without a caption.
 - **Your own folder** and a **network share (SMB)** supply the date and location, read from the
   photo's own EXIF block; the location is reverse-geocoded to a place name.
 - The remaining sources (built-in feed, iCloud/Google shared albums, WebDAV) serve re-encoded

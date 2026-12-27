@@ -673,6 +673,9 @@ class PhotoFrameController(
       return
     }
     metaIo.execute {
+      // Already superseded while queued: skip it. A pooled frame keeps advancing with the server
+      // down, and at a short interval the lookups would otherwise queue faster than they time out.
+      if (g != gen) return@execute
       val details =
           immichDetails[assetId]
               ?: ImmichSource.details(base, key, assetId)?.also { immichDetails[assetId] = it }
