@@ -367,6 +367,21 @@
           "author": "Dan Sgranfetto",
           "homepage": "https://github.com/sgranman/portalsnap",
           "submittedBy": "sgranman"
+        },
+        {
+          "name": "Headlines",
+          "packageName": "dev.portal.headlines",
+          "source": "url",
+          "apkUrl": "https://github.com/thatchmanai/headlines/releases/download/v1.30/headlines-1.30.apk",
+          "versionCode": 31,
+          "minSdk": 28,
+          "description": "A calm, always-on news face for Meta Portal: headlines from feeds you choose, over blurred photo backdrops.",
+          "longDescription": "Headlines turns a Meta Portal into a quiet, always-on news display: one story at a time, full-screen, over a blurred bundled photograph \u2014 a new headline every 10 seconds, refreshed from your feeds every 15 minutes. Tap a story to read it in the browser. It ships with no feed switched on: pick from the built-in directory of direct publisher RSS feeds in Settings, or add your own RSS/Atom address. No account, no ads, no analytics, no tracking. Source-available under PolyForm Noncommercial 1.0.0.",
+          "iconUrl": "https://raw.githubusercontent.com/thatchmanai/headlines/main/docs/icon.png",
+          "author": "Scott Thatcher",
+          "homepage": "https://github.com/thatchmanai/headlines",
+          "submittedBy": "thatchmanai",
+          "devices": ["touch"]
         }
       ]
     }
