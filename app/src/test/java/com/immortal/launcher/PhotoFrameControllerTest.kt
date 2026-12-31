@@ -2,8 +2,10 @@ package com.immortal.launcher
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +43,31 @@ class PhotoFrameControllerTest {
     assertNull(PhotoFrameController.videoCoverSize(0, 0, 1920, 1080))
     assertNull(PhotoFrameController.videoCoverSize(1920, 1080, 0, 0))
     assertNull(PhotoFrameController.videoCoverSize(-1, 1080, 1920, 1080))
+  }
+
+  @Test
+  fun reshuffleForNextCycle_preservesItemsAndAvoidsImmediateRepeat() {
+    val items = (1..10).map { "photo$it" }
+    val previous = "photo7"
+    for (seed in 0 until 100) {
+      val shuffled = PhotoFrameController.reshuffleForNextCycle(items, previous, Random(seed))
+      assertEquals(items.size, shuffled.size)
+      assertEquals(items.toSet(), shuffled.toSet())
+      assertNotEquals("seed=$seed repeated the last photo", previous, shuffled.first())
+    }
+  }
+
+  @Test
+  fun reshuffleForNextCycle_handlesEmptyAndSingleItem() {
+    assertEquals(emptyList<String>(), PhotoFrameController.reshuffleForNextCycle(emptyList(), null))
+    assertEquals(
+        listOf("only"),
+        PhotoFrameController.reshuffleForNextCycle(listOf("only"), "only", Random(1)))
+  }
+
+  @Test
+  fun smbDefaultImageCap_allowsLargeNestedLibraries() {
+    assertTrue(SmbSource.DEFAULT_IMAGE_CAP >= 10_000)
   }
 
   // Work queued after stop() must be dropped, not thrown on the main thread.

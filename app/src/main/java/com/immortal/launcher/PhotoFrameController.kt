@@ -44,6 +44,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -462,6 +463,7 @@ class PhotoFrameController(
             )
         io.execute {
           val paths = if (src.connect()) src.listImages() else emptyList()
+          Log.i(TAG, "SMB: listed ${paths.size} image(s)")
           ui.post {
             if (paths.isNotEmpty()) {
               smbSource = src
@@ -1158,6 +1160,11 @@ class PhotoFrameController(
       startWeb()
       return
     }
+    // At the end of a shuffled pass, reshuffle rather than replay the same order forever.
+    if (settings.shuffle && dir > 0 && localIndex >= 0 && localIndex == playlist.size - 1) {
+      playlist = reshuffleForNextCycle(playlist, playlist[localIndex])
+      localIndex = -1
+    }
     gen++
     localIndex = ((localIndex + dir) % playlist.size + playlist.size) % playlist.size
     val item = playlist[localIndex]
@@ -1327,7 +1334,7 @@ class PhotoFrameController(
             val urls = fresh?.photoUrls.orEmpty()
             ui.post {
               if (remoteMode && urls.isNotEmpty()) {
-                remoteUrls = urls
+                remoteUrls = if (settings.shuffle) urls.shuffled() else urls
                 remoteHeaders = fresh?.headers.orEmpty()
                 if (remoteIndex >= remoteUrls.size) remoteIndex = -1
                 remoteFailStreak = 0
@@ -1355,6 +1362,11 @@ class PhotoFrameController(
     if (remoteFailStreak >= remoteUrls.size) {
       reresolveOrFallback()
       return
+    }
+    // At the end of a shuffled pass, reshuffle rather than replay the same order forever.
+    if (settings.shuffle && dir > 0 && remoteIndex >= 0 && remoteIndex == remoteUrls.size - 1) {
+      remoteUrls = reshuffleForNextCycle(remoteUrls, remoteUrls[remoteIndex])
+      remoteIndex = -1
     }
     gen++
     remoteIndex = ((remoteIndex + dir) % remoteUrls.size + remoteUrls.size) % remoteUrls.size
@@ -2436,6 +2448,26 @@ class PhotoFrameController(
   private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
   internal companion object {
+    /**
+     * Shuffle [items] for a fresh slideshow pass without immediately repeating [previous] (the
+     * last item of the pass that just ended). Pure for unit tests.
+     */
+    internal fun <T> reshuffleForNextCycle(
+        items: List<T>,
+        previous: T?,
+        random: Random = Random,
+    ): List<T> {
+      if (items.size <= 1) return items
+      val shuffled = items.shuffled(random).toMutableList()
+      if (previous != null && shuffled.first() == previous) {
+        val swapWith = random.nextInt(1, shuffled.size)
+        val first = shuffled[0]
+        shuffled[0] = shuffled[swapWith]
+        shuffled[swapWith] = first
+      }
+      return shuffled
+    }
+
     /**
      * The view size (w × h) that makes a [videoW]×[videoH] clip cover a [screenW]×[screenH]
      * screen with its aspect preserved — the geometry behind [applyVideoFit]'s fill mode. Null

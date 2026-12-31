@@ -58,8 +58,14 @@ class SmbSource(
           }
           .getOrDefault(false)
 
-  /** Recursively list image file paths (share-relative, backslash-separated), capped at [cap]. */
-  fun listImages(cap: Int = 1000): List<String> {
+  /**
+   * Recursively list image file paths (share-relative, backslash-separated), capped at [cap].
+   *
+   * The default cap is deliberately high: a typical family photo share has thousands of images
+   * (often spread across many nested camera folders), and stopping at a low cap silently confines
+   * the screensaver to one small slice of the library.
+   */
+  fun listImages(cap: Int = DEFAULT_IMAGE_CAP): List<String> {
     val sh = share ?: return emptyList()
     val out = ArrayList<String>()
     val stack = ArrayDeque<String>()
@@ -75,13 +81,21 @@ class SmbSource(
         val isDir =
             (e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
         if (isDir) {
-          if (!name.startsWith(".")) stack.addLast(full)
+          // Skip hidden folders and Synology's @eaDir thumbnail cache.
+          if (!name.startsWith(".") && !name.equals("@eaDir", ignoreCase = true)) {
+            stack.addLast(full)
+          }
         } else if (LocalMedia.classify(name) == LocalMedia.Kind.IMAGE) {
           out.add(full)
         }
       }
     }
     return out
+  }
+
+  companion object {
+    /** Upper bound on images collected from one share; plenty for large family libraries. */
+    const val DEFAULT_IMAGE_CAP = 50_000
   }
 
   /** Open a read stream for one file (share-relative path). Caller closes it (use `.use {}`). */
