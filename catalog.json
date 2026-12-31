@@ -367,6 +367,23 @@
           "author": "Dan Sgranfetto",
           "homepage": "https://github.com/sgranman/portalsnap",
           "submittedBy": "sgranman"
+        },
+        {
+          "name": "Cosmos Portal",
+          "packageName": "io.github.sasipraveen39.cosmosportal",
+          "source": "url",
+          "apkUrl": "https://github.com/sasipraveen39/cosmos-portal/releases/latest/download/cosmos-portal.apk",
+          "versionUrl": "https://raw.githubusercontent.com/sasipraveen39/cosmos-portal/main/version.json",
+          "minSdk": 24,
+          "devices": [
+            "touch"
+          ],
+          "description": "Live space observatory: JWST, Roman & Hubble imagery, sky atlas, live Sun & NASA DSN.",
+          "longDescription": "Turn your Meta Portal into a living window into the universe. Admire real discoveries from James Webb, Nancy Grace Roman, Hubble, and NASA Daily; explore a full-bleed WebGL multi-wavelength sky atlas (Optical, Near-IR, Mid-IR, UV, Gamma); wipe, pan, and zoom side-by-side to compare visible vs. infrared light; and track live NASA Deep Space Network radio links, Space Telescope Live targets, and extreme-UV solar imagery — completely keyless, with a built-in voice-guided tour.",
+          "iconUrl": "https://raw.githubusercontent.com/sasipraveen39/cosmos-portal/main/assets/icon.png",
+          "author": "Sasi Praveen",
+          "homepage": "https://github.com/sasipraveen39/cosmos-portal",
+          "submittedBy": "sasipraveen39"
         }
       ]
     }
